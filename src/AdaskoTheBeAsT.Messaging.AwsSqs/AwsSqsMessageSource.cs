@@ -156,7 +156,7 @@ public sealed class AwsSqsMessageSource
     }
 
     private static string? GetHeaderValue(
-        IReadOnlyDictionary<string, string> headers,
+        Dictionary<string, string> headers,
         string key) =>
         headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim()
@@ -328,6 +328,7 @@ public sealed class AwsSqsMessageSource
             traceState);
     }
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class AwsSqsMessageLease(
         IAmazonSQS sqsClient,
         string queueUrl,
@@ -539,4 +540,5 @@ public sealed class AwsSqsMessageSource
                 .ConfigureAwait(false);
         }
     }
+#pragma warning restore S107
 }

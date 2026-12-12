@@ -19,7 +19,7 @@ public sealed class AwsSqsSourceOptions
     public int VisibilityTimeoutSeconds { get; set; } = 60;
 
     /// <summary>
-    /// When <c>true</c>, detects Amazon SNS Notification JSON envelopes delivered to SQS
+    /// When <see langword="true" />, detects Amazon SNS Notification JSON envelopes delivered to SQS
     /// and unwraps the inner <c>Message</c> payload and <c>MessageAttributes</c>.
     /// </summary>
     public bool UnwrapSnsEnvelope { get; set; }

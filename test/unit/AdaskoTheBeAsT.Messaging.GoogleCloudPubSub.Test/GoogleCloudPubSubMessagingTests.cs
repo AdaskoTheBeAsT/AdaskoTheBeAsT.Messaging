@@ -119,7 +119,7 @@ public sealed class GoogleCloudPubSubMessagingTests
     {
         var ct = TestContext.Current.CancellationToken;
         var topicName = TopicName.FromProjectTopic("proj-1", "topic-1");
-        IReadOnlyList<PubsubMessage>? captured = null;
+        List<PubsubMessage>? captured = null;
 
         var publisherClient = new Mock<PublisherServiceApiClient>(MockBehavior.Strict);
         publisherClient

@@ -176,6 +176,7 @@ public sealed class RabbitMqStreamsMessageSource
         _initGate.Dispose();
     }
 
+#pragma warning disable S107 // Test helper constructs a full delivered stream message envelope.
     internal ValueTask EnqueueForTestingAsync(
         ulong offset,
         byte[] body,
@@ -198,6 +199,7 @@ public sealed class RabbitMqStreamsMessageSource
                 groupId,
                 1),
             cancellationToken);
+#pragma warning restore S107
 
     private static Channel<DeliveredStreamMessage> CreateBuffer(ushort initialCredits) =>
         Channel.CreateBounded<DeliveredStreamMessage>(
@@ -209,7 +211,7 @@ public sealed class RabbitMqStreamsMessageSource
             });
 
     private static string? GetHeaderValue(
-        IReadOnlyDictionary<string, string> headers,
+        Dictionary<string, string> headers,
         string key) =>
         headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim()
@@ -394,7 +396,7 @@ public sealed class RabbitMqStreamsMessageSource
             : null;
         var deliveryId = !string.IsNullOrWhiteSpace(messageId)
             ? messageId
-            : string.Create(CultureInfo.InvariantCulture, $"{_stream}@{delivered.Offset}");
+            : $"{_stream}@{delivered.Offset.ToString(CultureInfo.InvariantCulture)}";
 
         return new RabbitMqStreamsMessageLease(
             deliveryId,
@@ -535,6 +537,7 @@ public sealed class RabbitMqStreamsMessageSource
         string? GroupId,
         int DeliveryCount);
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class RabbitMqStreamsMessageLease(
         string deliveryId,
         int deliveryCount,
@@ -602,4 +605,5 @@ public sealed class RabbitMqStreamsMessageSource
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+#pragma warning restore S107
 }

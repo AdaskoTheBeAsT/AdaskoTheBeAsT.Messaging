@@ -12,6 +12,7 @@ namespace AdaskoTheBeAsT.Messaging.RabbitMq.Streams;
 
 internal static class RabbitMqStreamsHelper
 {
+#pragma warning disable S107 // Internal connection factory helper maps flat options fields to StreamSystemConfig.
     public static StreamSystemConfig BuildSystemConfig(
         string hostName,
         int port,
@@ -56,6 +57,7 @@ internal static class RabbitMqStreamsHelper
 
         return config;
     }
+#pragma warning restore S107
 
     public static Dictionary<string, string> ExtractHeaders(IReadOnlyDictionary<string, object>? properties)
     {

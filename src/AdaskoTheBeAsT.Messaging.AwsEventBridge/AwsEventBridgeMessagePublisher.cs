@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Messaging.Abstractions;
@@ -99,9 +98,7 @@ public sealed class AwsEventBridgeMessagePublisher
                     : "unknown error";
                 throw new TransientBrokerException(
                     PublisherName,
-                    string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"Amazon EventBridge rejected message '{message.MessageId ?? "(none)"}' ({firstError})."));
+                    $"Amazon EventBridge rejected message '{message.MessageId ?? "(none)"}' ({firstError}).");
             }
         }
         catch (AmazonEventBridgeException ex) when (AwsEventBridgeClientHelper.IsTransientError(ex))

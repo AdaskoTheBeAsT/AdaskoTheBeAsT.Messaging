@@ -54,14 +54,14 @@ public sealed class AzureServiceBusMessagingTests
         var received = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString("""{"hello":"asb"}"""),
             messageId: "msg-1",
+            partitionKey: "pk-1",
             correlationId: "corr-1",
             subject: "order.placed",
             contentType: "application/json",
-            partitionKey: "pk-1",
-            deliveryCount: 2,
+            properties: props,
             lockTokenGuid: Guid.NewGuid(),
-            lockedUntil: DateTimeOffset.UtcNow.AddSeconds(40),
-            properties: props);
+            deliveryCount: 2,
+            lockedUntil: DateTimeOffset.UtcNow.AddSeconds(40));
 
         var receiver = new Mock<ServiceBusReceiver>(MockBehavior.Strict);
         receiver

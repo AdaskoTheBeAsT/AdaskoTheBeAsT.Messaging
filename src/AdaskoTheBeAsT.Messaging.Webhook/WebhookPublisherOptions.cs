@@ -33,13 +33,13 @@ public sealed class WebhookPublisherOptions
     public int TimeoutSeconds { get; set; } = 15;
 
     /// <summary>
-    /// When <c>false</c> (default), DNS resolution blocks loopback, RFC1918 private networks, link-local,
+    /// When <see langword="false" /> (default), DNS resolution blocks loopback, RFC1918 private networks, link-local,
     /// and cloud metadata endpoints (<c>169.254.169.254</c>) to prevent SSRF.
     /// </summary>
     public bool AllowPrivateNetworkTargets { get; set; }
 
     /// <summary>
-    /// Permits plain <c>http://</c> endpoints for local testing only. Leave <c>false</c> in production.
+    /// Permits plain <c>http://</c> endpoints for local testing only. Leave <see langword="false" /> in production.
     /// </summary>
     public bool AllowInsecureHttpForTesting { get; set; }
 

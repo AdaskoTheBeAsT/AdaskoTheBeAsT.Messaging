@@ -146,7 +146,7 @@ public sealed class AwsEventBridgeMessagingSteps : IAsyncDisposable
     }
 
     private static async Task<Message?> ReceiveSingleMessageAsync(
-        IAmazonSQS sqsClient,
+        AmazonSQSClient sqsClient,
         string queueUrl,
         CancellationToken ct)
     {

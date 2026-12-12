@@ -205,6 +205,7 @@ public sealed class AzureServiceBusMessageSource
             renewInterval);
     }
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class AzureServiceBusMessageLease(
         string sourceName,
         ServiceBusReceiver receiver,
@@ -346,4 +347,5 @@ public sealed class AzureServiceBusMessageSource
             return string.IsNullOrWhiteSpace(message.SessionId) ? null : message.SessionId;
         }
     }
+#pragma warning restore S107
 }

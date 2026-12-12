@@ -26,7 +26,7 @@ public sealed class AzureStorageQueueSourceOptions
     public TimeSpan RenewInterval { get; set; } = TimeSpan.FromSeconds(20);
 
     /// <summary>
-    /// When <c>true</c>, Base64-decodes incoming Storage Queue message text into raw payload bytes.
+    /// When <see langword="true" />, Base64-decodes incoming Storage Queue message text into raw payload bytes.
     /// </summary>
     public bool Base64DecodePayload { get; set; }
 }

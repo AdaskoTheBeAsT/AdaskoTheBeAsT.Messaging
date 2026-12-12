@@ -100,7 +100,9 @@ public sealed class WebhookMessagingTests
             lastRequest = req;
             return new HttpResponseMessage(nextStatus);
         });
+#pragma warning disable IDISP014 // Unit test creates a per-test HttpClient backed by an in-memory stub handler.
         using var httpClient = new HttpClient(handler);
+#pragma warning restore IDISP014
         var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
         factory.Setup(f => f.CreateClient("wh-client")).Returns(httpClient);
 

@@ -13,6 +13,8 @@ namespace AdaskoTheBeAsT.Messaging.Webhook;
 
 public sealed class WebhookMessagePublisher : IMessagePublisher
 {
+    private const string MissingMessageIdPlaceholder = "(none)";
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly string _httpClientName;
     private readonly Uri _endpointUri;
@@ -98,14 +100,14 @@ public sealed class WebhookMessagePublisher : IMessagePublisher
         {
             throw new TransientBrokerException(
                 PublisherName,
-                $"Webhook HTTP error while publishing message '{message.MessageId ?? "(none)"}': {ex.Message}",
+                $"Webhook HTTP error while publishing message '{message.MessageId ?? MissingMessageIdPlaceholder}': {ex.Message}",
                 ex);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TransientBrokerException(
                 PublisherName,
-                $"Webhook request timed out while publishing message '{message.MessageId ?? "(none)"}'.",
+                $"Webhook request timed out while publishing message '{message.MessageId ?? MissingMessageIdPlaceholder}'.",
                 ex);
         }
 
@@ -155,13 +157,13 @@ public sealed class WebhookMessagePublisher : IMessagePublisher
                 PublisherName,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Webhook endpoint returned transient HTTP {(int)response.StatusCode} for message '{messageId ?? "(none)"}'."));
+                    $"Webhook endpoint returned transient HTTP {(int)response.StatusCode} for message '{messageId ?? MissingMessageIdPlaceholder}'."));
         }
 
         throw new InvalidOperationException(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"Webhook endpoint rejected message '{messageId ?? "(none)"}' with HTTP {(int)response.StatusCode}."));
+                $"Webhook endpoint rejected message '{messageId ?? MissingMessageIdPlaceholder}' with HTTP {(int)response.StatusCode}."));
     }
 
     private void ApplyHeaders(

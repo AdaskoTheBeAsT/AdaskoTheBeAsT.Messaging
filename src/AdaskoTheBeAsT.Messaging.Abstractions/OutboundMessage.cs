@@ -10,6 +10,8 @@ namespace AdaskoTheBeAsT.Messaging.Abstractions;
 /// </summary>
 public sealed record OutboundMessage
 {
+    private const string DefaultContentType = "application/json";
+
     public ReadOnlyMemory<byte> Body { get; init; }
 
     public string? MessageId { get; init; }
@@ -18,7 +20,7 @@ public sealed record OutboundMessage
 
     public string? Subject { get; init; }
 
-    public string ContentType { get; init; } = "application/json";
+    public string ContentType { get; init; } = DefaultContentType;
 
     public string? PartitionKey { get; init; }
 
@@ -28,12 +30,13 @@ public sealed record OutboundMessage
 
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
 
+#pragma warning disable S107 // Factory exposes optional outbound envelope properties.
     public static OutboundMessage FromUtf8String(
         string payload,
         string? messageId = null,
         string? correlationId = null,
         string? subject = null,
-        string contentType = "application/json",
+        string contentType = DefaultContentType,
         string? partitionKey = null,
         string? traceParent = null,
         string? traceState = null,
@@ -47,14 +50,16 @@ public sealed record OutboundMessage
             MessageId = messageId,
             CorrelationId = correlationId,
             Subject = subject,
-            ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/json" : contentType,
+            ContentType = string.IsNullOrWhiteSpace(contentType) ? DefaultContentType : contentType,
             PartitionKey = partitionKey,
             TraceParent = traceParent,
             TraceState = traceState,
             Headers = headers,
         };
     }
+#pragma warning restore S107
 
+#pragma warning disable S107 // Factory exposes optional outbound envelope properties.
     public static OutboundMessage FromJson<T>(
         T payload,
         JsonTypeInfo<T> jsonTypeInfo,
@@ -75,13 +80,14 @@ public sealed record OutboundMessage
             MessageId = messageId,
             CorrelationId = correlationId,
             Subject = subject,
-            ContentType = "application/json",
+            ContentType = DefaultContentType,
             PartitionKey = partitionKey,
             TraceParent = traceParent,
             TraceState = traceState,
             Headers = headers,
         };
     }
+#pragma warning restore S107
 
     public string GetBodyAsUtf8String() => Body.IsEmpty ? string.Empty : Encoding.UTF8.GetString(Body.Span);
 }

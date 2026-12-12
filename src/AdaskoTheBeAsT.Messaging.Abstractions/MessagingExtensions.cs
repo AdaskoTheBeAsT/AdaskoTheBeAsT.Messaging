@@ -28,6 +28,7 @@ public static class MessagingExtensions
         return JsonMessageSerializer.TryDeserialize(lease.Body.Span, jsonTypeInfo, out value, out errorReason);
     }
 
+#pragma warning disable S107 // Convenience extension exposes optional outbound envelope properties.
     public static Task PublishJsonAsync<T>(
         this IMessagePublisher publisher,
         T payload,
@@ -56,4 +57,5 @@ public static class MessagingExtensions
 
         return publisher.PublishAsync(message, cancellationToken);
     }
+#pragma warning restore S107
 }

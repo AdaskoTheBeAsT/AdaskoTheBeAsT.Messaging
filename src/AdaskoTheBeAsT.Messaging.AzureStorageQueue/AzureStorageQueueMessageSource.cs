@@ -170,6 +170,7 @@ public sealed class AzureStorageQueueMessageSource : IMessageSource
             _renewInterval);
     }
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class AzureStorageQueueMessageLease(
         string sourceName,
         QueueClient queueClient,
@@ -318,4 +319,5 @@ public sealed class AzureStorageQueueMessageSource : IMessageSource
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+#pragma warning restore S107
 }

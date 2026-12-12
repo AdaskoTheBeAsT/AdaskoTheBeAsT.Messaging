@@ -168,6 +168,7 @@ public sealed class AzureEventHubsMessageSource
         _initGate.Dispose();
     }
 
+#pragma warning disable S107 // Test helper constructs a full delivered event envelope.
     internal ValueTask EnqueueForTestingAsync(
         string partitionId,
         long sequenceNumber,
@@ -192,6 +193,7 @@ public sealed class AzureEventHubsMessageSource
                 checkpointAsync,
                 1),
             cancellationToken);
+#pragma warning restore S107
 
     private static Channel<DeliveredEventHubMessage> CreateBuffer(int prefetchCount)
     {
@@ -555,6 +557,7 @@ public sealed class AzureEventHubsMessageSource
         Func<CancellationToken, Task> CheckpointAsync,
         int DeliveryCount);
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class AzureEventHubsMessageLease(
         string deliveryId,
         int deliveryCount,
@@ -621,4 +624,5 @@ public sealed class AzureEventHubsMessageSource
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+#pragma warning restore S107
 }

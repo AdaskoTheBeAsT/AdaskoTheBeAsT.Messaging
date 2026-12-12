@@ -163,7 +163,7 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
     }
 
     private static string? GetHeaderValue(
-        IReadOnlyDictionary<string, string> headers,
+        Dictionary<string, string> headers,
         string key) =>
         headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim()
@@ -216,6 +216,7 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
             traceState);
     }
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class GoogleCloudPubSubMessageLease(
         SubscriberServiceApiClient subscriberClient,
         PublisherServiceApiClient? deadLetterPublisher,
@@ -392,4 +393,5 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+#pragma warning restore S107
 }

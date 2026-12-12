@@ -144,11 +144,20 @@ public sealed class KafkaMessageSource
     }
 
     private static string? GetHeaderValue(
-        IReadOnlyDictionary<string, string> headers,
+        Dictionary<string, string> headers,
         string key) =>
         headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim()
             : null;
+
+    private static TimeSpan ComputeConsumeSlice(
+        int leaseCount,
+        TimeSpan remaining,
+        TimeSpan maxSlice)
+    {
+        var cap = leaseCount == 0 ? maxSlice : TimeSpan.FromMilliseconds(10);
+        return remaining < cap ? remaining : cap;
+    }
 
     private List<IMessageLease> ConsumeBatch(
         int maxMessages,
@@ -170,27 +179,13 @@ public sealed class KafkaMessageSource
                 break;
             }
 
-            TimeSpan slice;
-            if (leases.Count == 0)
-            {
-                slice = remaining < maxSlice ? remaining : maxSlice;
-            }
-            else
-            {
-                var drainSlice = TimeSpan.FromMilliseconds(10);
-                slice = remaining < drainSlice ? remaining : drainSlice;
-            }
-
+            var slice = ComputeConsumeSlice(leases.Count, remaining, maxSlice);
             var callStart = Stopwatch.GetTimestamp();
             var consumeResult = _consumer.Consume(slice);
             if (consumeResult is null)
             {
-                if (leases.Count > 0)
-                {
-                    break;
-                }
-
-                if (Stopwatch.GetElapsedTime(callStart) < TimeSpan.FromMilliseconds(5))
+                if (leases.Count > 0
+                    || Stopwatch.GetElapsedTime(callStart) < TimeSpan.FromMilliseconds(5))
                 {
                     break;
                 }
@@ -380,6 +375,7 @@ public sealed class KafkaMessageSource
         int Partition,
         long Offset);
 
+#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
     private sealed class KafkaMessageLease(
         string deliveryId,
         int deliveryCount,
@@ -444,4 +440,5 @@ public sealed class KafkaMessageSource
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+#pragma warning restore S107
 }

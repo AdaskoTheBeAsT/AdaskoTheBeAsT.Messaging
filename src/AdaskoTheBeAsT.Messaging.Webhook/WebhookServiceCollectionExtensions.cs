@@ -61,10 +61,7 @@ public static class WebhookServiceCollectionExtensions
         services
             .AddHttpClient(
                 clientName,
-                client =>
-                {
-                    client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
-                })
+                client => client.Timeout = TimeSpan.FromSeconds(timeoutSeconds))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,

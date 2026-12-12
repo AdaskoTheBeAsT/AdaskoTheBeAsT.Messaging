@@ -89,8 +89,7 @@ public sealed class WebhookOutboundValidationHandler(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.RequestUri is null
-            || !request.RequestUri.IsAbsoluteUri)
+        if (request.RequestUri?.IsAbsoluteUri != true)
         {
             throw new InvalidOperationException("Webhook outbound request URI must be an absolute URI.");
         }

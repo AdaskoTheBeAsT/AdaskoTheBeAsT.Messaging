@@ -11,6 +11,7 @@ namespace AdaskoTheBeAsT.Messaging.RabbitMq;
 
 internal static class RabbitMqConnectionHelper
 {
+#pragma warning disable S107 // Internal connection factory helper maps flat options fields to ConnectionFactory.
     public static ConnectionFactory CreateFactory(
         string? connectionString,
         string hostName,
@@ -54,6 +55,7 @@ internal static class RabbitMqConnectionHelper
 
         return factory;
     }
+#pragma warning restore S107
 
     public static Dictionary<string, string> ExtractHeaders(IDictionary<string, object?>? headers)
     {

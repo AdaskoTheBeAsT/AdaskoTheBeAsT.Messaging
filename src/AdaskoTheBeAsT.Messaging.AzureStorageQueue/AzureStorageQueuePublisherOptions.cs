@@ -23,7 +23,7 @@ public sealed class AzureStorageQueuePublisherOptions
     public TimeSpan? TimeToLive { get; set; }
 
     /// <summary>
-    /// When <c>true</c>, Base64-encodes the raw payload bytes before sending to Azure Storage Queue.
+    /// When <see langword="true" />, Base64-encodes the raw payload bytes before sending to Azure Storage Queue.
     /// </summary>
     public bool Base64EncodePayload { get; set; }
 }
