@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <Platforms>AnyCPU;x64</Platforms>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <PackageId>AdaskoTheBeAsT.Messaging.Abstractions</PackageId>
+    <Title>AdaskoTheBeAsT.Messaging.Abstractions</Title>
+    <Description>Payload-agnostic, bidirectional messaging abstractions (IMessageSource, IMessageLease, IMessagePublisher, OutboundMessage, resolvers, AOT JSON helpers, and W3C trace header constants) with zero broker SDK dependencies.</Description>
+    <PackageTags>messaging;abstractions;queue;pubsub;broker;cloudevents;aot</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+</Project>
