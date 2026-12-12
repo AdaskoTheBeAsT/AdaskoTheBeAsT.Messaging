@@ -108,30 +108,14 @@ public sealed class RabbitMqStreamsMessageSource
 
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-        var leases = new List<IMessageLease>(Math.Min(maxMessages, 32));
-        DrainRetriesAndBuffer(leases, maxMessages);
-        if (leases.Count > 0)
-        {
-            return leases;
-        }
-
-        var wait = maxWaitTime > TimeSpan.Zero ? maxWaitTime : TimeSpan.FromMilliseconds(100);
-        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        waitCts.CancelAfter(wait);
-
-        try
-        {
-            if (await _deliveryBuffer.Reader.WaitToReadAsync(waitCts.Token).ConfigureAwait(false))
-            {
-                DrainRetriesAndBuffer(leases, maxMessages);
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return leases;
-        }
-
-        return leases;
+        return await MessageChannelHelper
+            .ReceiveBufferedAsync(
+                _deliveryBuffer.Reader,
+                maxMessages,
+                maxWaitTime,
+                DrainRetriesAndBuffer,
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
@@ -210,13 +194,6 @@ public sealed class RabbitMqStreamsMessageSource
                 FullMode = BoundedChannelFullMode.Wait,
             });
 
-    private static string? GetHeaderValue(
-        Dictionary<string, string> headers,
-        string key) =>
-        headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value.Trim()
-            : null;
-
     private static async Task CloseSafelyAsync(
         Func<Task>? closeAction,
         string label)
@@ -287,24 +264,11 @@ public sealed class RabbitMqStreamsMessageSource
     private async Task InitializeStreamConsumerAsync()
     {
         var opts = _options!;
-        var systemConfig = RabbitMqStreamsHelper.BuildSystemConfig(
-            opts.HostName,
-            opts.Port,
-            opts.VirtualHost,
-            opts.UserName,
-            opts.Password,
-            opts.UseTls,
-            opts.ResolveToConfiguredEndpoint,
-            opts.ClientProvidedName);
-
-        var system = await StreamSystem.Create(systemConfig).ConfigureAwait(false);
+        var systemConfig = RabbitMqStreamsHelper.BuildSystemConfig(opts);
+        var system = await RabbitMqStreamsHelper
+            .CreateSystemAndEnsureStreamAsync(systemConfig, _stream, opts.CreateStreamIfMissing)
+            .ConfigureAwait(false);
         _streamSystem = system;
-
-        if (opts.CreateStreamIfMissing
-            && !await system.StreamExists(_stream).ConfigureAwait(false))
-        {
-            await system.CreateStream(new StreamSpec(_stream)).ConfigureAwait(false);
-        }
 
         var storedOffset = await system.TryQueryOffset(_consumerName, _stream).ConfigureAwait(false);
         IOffsetType fallbackOffset = opts.StartFromFirst ? default(OffsetTypeFirst) : default(OffsetTypeNext);
@@ -314,11 +278,9 @@ public sealed class RabbitMqStreamsMessageSource
 
         if (_deadLetterStream is not null)
         {
-            if (opts.CreateStreamIfMissing
-                && !await system.StreamExists(_deadLetterStream).ConfigureAwait(false))
-            {
-                await system.CreateStream(new StreamSpec(_deadLetterStream)).ConfigureAwait(false);
-            }
+            await RabbitMqStreamsHelper
+                .EnsureStreamExistsAsync(system, _deadLetterStream, opts.CreateStreamIfMissing)
+                .ConfigureAwait(false);
 
             _deadLetterProducer = await Producer
                 .Create(
@@ -374,42 +336,23 @@ public sealed class RabbitMqStreamsMessageSource
         }
     }
 
-    private RabbitMqStreamsMessageLease CreateLease(DeliveredStreamMessage delivered)
+    private DelegateMessageLease CreateLease(DeliveredStreamMessage delivered)
     {
         var headers = RabbitMqStreamsHelper.ExtractHeaders(delivered.ApplicationProperties);
-        var traceParent = GetHeaderValue(headers, MessagingHeaderNames.TraceParent);
-        var traceState = GetHeaderValue(headers, MessagingHeaderNames.TraceState);
-        var messageId = !string.IsNullOrWhiteSpace(delivered.MessageId)
-            ? delivered.MessageId
-            : GetHeaderValue(headers, MessagingHeaderNames.MessageId);
-        var correlationId = !string.IsNullOrWhiteSpace(delivered.CorrelationId)
-            ? delivered.CorrelationId
-            : GetHeaderValue(headers, MessagingHeaderNames.CorrelationId);
-        var subject = !string.IsNullOrWhiteSpace(delivered.Subject)
-            ? delivered.Subject
-            : GetHeaderValue(headers, MessagingHeaderNames.Subject);
-        var contentType = !string.IsNullOrWhiteSpace(delivered.ContentType)
-            ? delivered.ContentType
-            : GetHeaderValue(headers, MessagingHeaderNames.ContentType);
-        var partitionKey = !string.IsNullOrWhiteSpace(delivered.GroupId)
-            ? delivered.GroupId
-            : null;
-        var deliveryId = !string.IsNullOrWhiteSpace(messageId)
-            ? messageId
-            : $"{_stream}@{delivered.Offset.ToString(CultureInfo.InvariantCulture)}";
-
-        return new RabbitMqStreamsMessageLease(
-            deliveryId,
+        var metadata = MessagingMetadataHelper.CreateLeaseMetadata(
+            $"{_stream}@{delivered.Offset.ToString(CultureInfo.InvariantCulture)}",
             delivered.DeliveryCount,
             delivered.Body,
-            messageId,
-            correlationId,
-            subject,
-            contentType,
-            partitionKey,
             headers,
-            traceParent,
-            traceState,
+            new MessageEnvelopeOverrides(
+                delivered.MessageId,
+                delivered.CorrelationId,
+                delivered.Subject,
+                delivered.ContentType,
+                delivered.GroupId));
+
+        return new DelegateMessageLease(
+            metadata,
             ct => StoreOffsetAsync(delivered.Offset, ct),
             () => RequeueLocally(delivered),
             (
@@ -536,74 +479,4 @@ public sealed class RabbitMqStreamsMessageSource
         string? ContentType,
         string? GroupId,
         int DeliveryCount);
-
-#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
-    private sealed class RabbitMqStreamsMessageLease(
-        string deliveryId,
-        int deliveryCount,
-        byte[] body,
-        string? messageId,
-        string? correlationId,
-        string? subject,
-        string? contentType,
-        string? partitionKey,
-        IReadOnlyDictionary<string, string> headers,
-        string? traceParent,
-        string? traceState,
-        Func<CancellationToken, Task> completeAsync,
-        Action abandonAction,
-        Func<string, string?, CancellationToken, Task> deadLetterAsync)
-        : IMessageLease
-    {
-        private readonly byte[] _body = body;
-        private readonly Func<CancellationToken, Task> _completeAsync = completeAsync;
-        private readonly Action _abandonAction = abandonAction;
-        private readonly Func<string, string?, CancellationToken, Task> _deadLetterAsync = deadLetterAsync;
-
-        public string DeliveryId { get; } = deliveryId;
-
-        public int DeliveryCount { get; } = deliveryCount;
-
-        public ReadOnlyMemory<byte> Body => _body;
-
-        public string? MessageId { get; } = messageId;
-
-        public string? CorrelationId { get; } = correlationId;
-
-        public string? Subject { get; } = subject;
-
-        public string? ContentType { get; } = contentType;
-
-        public string? PartitionKey { get; } = partitionKey;
-
-        public IReadOnlyDictionary<string, string> Headers { get; } = headers;
-
-        public string? TraceParent { get; } = traceParent;
-
-        public string? TraceState { get; } = traceState;
-
-        public TimeSpan? RecommendedRenewInterval => TimeSpan.Zero;
-
-        public Task RenewLockAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task CompleteAsync(CancellationToken cancellationToken = default) => _completeAsync(cancellationToken);
-
-        public Task AbandonAsync(
-            TimeSpan? visibilityDelay = null,
-            string? reason = null,
-            CancellationToken cancellationToken = default)
-        {
-            _abandonAction();
-            return Task.CompletedTask;
-        }
-
-        public Task DeadLetterAsync(
-            string reason,
-            string? description = null,
-            CancellationToken cancellationToken = default) =>
-            _deadLetterAsync(reason, description, cancellationToken);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-#pragma warning restore S107
 }

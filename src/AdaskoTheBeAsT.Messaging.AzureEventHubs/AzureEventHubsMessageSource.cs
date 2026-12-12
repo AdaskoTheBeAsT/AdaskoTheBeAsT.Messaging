@@ -100,30 +100,14 @@ public sealed class AzureEventHubsMessageSource
 
         await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
 
-        var leases = new List<IMessageLease>(Math.Min(maxMessages, 32));
-        DrainRetriesAndBuffer(leases, maxMessages);
-        if (leases.Count > 0)
-        {
-            return leases;
-        }
-
-        var wait = maxWaitTime > TimeSpan.Zero ? maxWaitTime : TimeSpan.FromMilliseconds(100);
-        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        waitCts.CancelAfter(wait);
-
-        try
-        {
-            if (await _deliveryBuffer.Reader.WaitToReadAsync(waitCts.Token).ConfigureAwait(false))
-            {
-                DrainRetriesAndBuffer(leases, maxMessages);
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return leases;
-        }
-
-        return leases;
+        return await MessageChannelHelper
+            .ReceiveBufferedAsync(
+                _deliveryBuffer.Reader,
+                maxMessages,
+                maxWaitTime,
+                DrainRetriesAndBuffer,
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
@@ -166,6 +150,94 @@ public sealed class AzureEventHubsMessageSource
         }
 
         _initGate.Dispose();
+    }
+
+    internal static BlobContainerClient CreateCheckpointContainerClient(AzureEventHubsSourceOptions opts)
+    {
+        if (!string.IsNullOrWhiteSpace(opts.CheckpointStorageConnectionString))
+        {
+            var containerName = string.IsNullOrWhiteSpace(opts.CheckpointBlobContainerName)
+                ? "messaging-eventhubs-checkpoints"
+                : opts.CheckpointBlobContainerName.Trim();
+            return new BlobContainerClient(opts.CheckpointStorageConnectionString.Trim(), containerName);
+        }
+
+        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
+        return new BlobContainerClient(new Uri(opts.CheckpointBlobContainerUri!.Trim(), UriKind.Absolute), credential);
+    }
+
+    internal static EventProcessorClient CreateProcessorClient(
+        AzureEventHubsSourceOptions opts,
+        BlobContainerClient checkpointClient)
+    {
+        var consumerGroup = string.IsNullOrWhiteSpace(opts.ConsumerGroup)
+            ? EventHubConsumerClient.DefaultConsumerGroupName
+            : opts.ConsumerGroup.Trim();
+        var processorOptions = new EventProcessorClientOptions
+        {
+            PrefetchCount = Math.Clamp(opts.PrefetchCount, 1, 1024),
+            ConnectionOptions = new EventHubConnectionOptions
+            {
+                TransportType = opts.UseWebSockets
+                    ? EventHubsTransportType.AmqpWebSockets
+                    : EventHubsTransportType.AmqpTcp,
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(opts.ConnectionString))
+        {
+            return new EventProcessorClient(
+                checkpointClient,
+                consumerGroup,
+                opts.ConnectionString.Trim(),
+                opts.EventHubName.Trim(),
+                processorOptions);
+        }
+
+        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
+        return new EventProcessorClient(
+            checkpointClient,
+            consumerGroup,
+            opts.FullyQualifiedNamespace!.Trim(),
+            opts.EventHubName.Trim(),
+            credential,
+            processorOptions);
+    }
+
+    internal static Task OnProcessErrorAsync(ProcessErrorEventArgs args)
+    {
+        Trace.WriteLine(
+            $"Azure Event Hubs processor error on partition '{args.PartitionId}' ({args.Operation}): {args.Exception.Message}");
+        return Task.CompletedTask;
+    }
+
+    internal static EventHubProducerClient CreateDeadLetterProducerClient(AzureEventHubsSourceOptions opts)
+    {
+        var producerOptions = new EventHubProducerClientOptions
+        {
+            ConnectionOptions = new EventHubConnectionOptions
+            {
+                TransportType = opts.UseWebSockets
+                    ? EventHubsTransportType.AmqpWebSockets
+                    : EventHubsTransportType.AmqpTcp,
+            },
+        };
+
+        var connString = !string.IsNullOrWhiteSpace(opts.DeadLetterConnectionString)
+            ? opts.DeadLetterConnectionString.Trim()
+            : opts.ConnectionString?.Trim();
+
+        if (!string.IsNullOrWhiteSpace(connString))
+        {
+            return new EventHubProducerClient(connString, opts.DeadLetterEventHubName!.Trim(), producerOptions);
+        }
+
+        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
+        return new EventHubProducerClient(
+            opts.FullyQualifiedNamespace!.Trim(),
+            opts.DeadLetterEventHubName!.Trim(),
+            credential,
+            producerOptions);
     }
 
 #pragma warning disable S107 // Test helper constructs a full delivered event envelope.
@@ -230,94 +302,6 @@ public sealed class AzureEventHubsMessageSource
         }
 
         return headers;
-    }
-
-    private static BlobContainerClient CreateCheckpointContainerClient(AzureEventHubsSourceOptions opts)
-    {
-        if (!string.IsNullOrWhiteSpace(opts.CheckpointStorageConnectionString))
-        {
-            var containerName = string.IsNullOrWhiteSpace(opts.CheckpointBlobContainerName)
-                ? "messaging-eventhubs-checkpoints"
-                : opts.CheckpointBlobContainerName.Trim();
-            return new BlobContainerClient(opts.CheckpointStorageConnectionString.Trim(), containerName);
-        }
-
-        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
-        return new BlobContainerClient(new Uri(opts.CheckpointBlobContainerUri!.Trim(), UriKind.Absolute), credential);
-    }
-
-    private static EventProcessorClient CreateProcessorClient(
-        AzureEventHubsSourceOptions opts,
-        BlobContainerClient checkpointClient)
-    {
-        var consumerGroup = string.IsNullOrWhiteSpace(opts.ConsumerGroup)
-            ? EventHubConsumerClient.DefaultConsumerGroupName
-            : opts.ConsumerGroup.Trim();
-        var processorOptions = new EventProcessorClientOptions
-        {
-            PrefetchCount = Math.Clamp(opts.PrefetchCount, 1, 1024),
-            ConnectionOptions = new EventHubConnectionOptions
-            {
-                TransportType = opts.UseWebSockets
-                    ? EventHubsTransportType.AmqpWebSockets
-                    : EventHubsTransportType.AmqpTcp,
-            },
-        };
-
-        if (!string.IsNullOrWhiteSpace(opts.ConnectionString))
-        {
-            return new EventProcessorClient(
-                checkpointClient,
-                consumerGroup,
-                opts.ConnectionString.Trim(),
-                opts.EventHubName.Trim(),
-                processorOptions);
-        }
-
-        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
-        return new EventProcessorClient(
-            checkpointClient,
-            consumerGroup,
-            opts.FullyQualifiedNamespace!.Trim(),
-            opts.EventHubName.Trim(),
-            credential,
-            processorOptions);
-    }
-
-    private static Task OnProcessErrorAsync(ProcessErrorEventArgs args)
-    {
-        Trace.WriteLine(
-            $"Azure Event Hubs processor error on partition '{args.PartitionId}' ({args.Operation}): {args.Exception.Message}");
-        return Task.CompletedTask;
-    }
-
-    private static EventHubProducerClient CreateDeadLetterProducerClient(AzureEventHubsSourceOptions opts)
-    {
-        var producerOptions = new EventHubProducerClientOptions
-        {
-            ConnectionOptions = new EventHubConnectionOptions
-            {
-                TransportType = opts.UseWebSockets
-                    ? EventHubsTransportType.AmqpWebSockets
-                    : EventHubsTransportType.AmqpTcp,
-            },
-        };
-
-        var connString = !string.IsNullOrWhiteSpace(opts.DeadLetterConnectionString)
-            ? opts.DeadLetterConnectionString.Trim()
-            : opts.ConnectionString?.Trim();
-
-        if (!string.IsNullOrWhiteSpace(connString))
-        {
-            return new EventHubProducerClient(connString, opts.DeadLetterEventHubName!.Trim(), producerOptions);
-        }
-
-        var credential = AzureEventHubsCredentialFactory.Create(opts.Credential, opts.ManagedIdentityClientId);
-        return new EventHubProducerClient(
-            opts.FullyQualifiedNamespace!.Trim(),
-            opts.DeadLetterEventHubName!.Trim(),
-            credential,
-            producerOptions);
     }
 
     private void DrainRetriesAndBuffer(
@@ -423,12 +407,12 @@ public sealed class AzureEventHubsMessageSource
         }
     }
 
-    private AzureEventHubsMessageLease CreateLease(DeliveredEventHubMessage delivered)
+    private DelegateMessageLease CreateLease(DeliveredEventHubMessage delivered)
     {
         var headers = ConvertProperties(delivered.Properties);
-        headers.TryGetValue(MessagingHeaderNames.TraceParent, out var traceParent);
-        headers.TryGetValue(MessagingHeaderNames.TraceState, out var traceState);
-        headers.TryGetValue(MessagingHeaderNames.Subject, out var subject);
+        var traceParent = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceParent);
+        var traceState = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceState);
+        var subject = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.Subject);
 
         var deliveryId = !string.IsNullOrWhiteSpace(delivered.MessageId)
             ? delivered.MessageId
@@ -436,18 +420,24 @@ public sealed class AzureEventHubsMessageSource
                 CultureInfo.InvariantCulture,
                 $"{_eventHubName}[{delivered.PartitionId}]@{delivered.SequenceNumber}");
 
-        return new AzureEventHubsMessageLease(
-            deliveryId,
-            delivered.DeliveryCount,
-            delivered.Body,
-            string.IsNullOrWhiteSpace(delivered.MessageId) ? null : delivered.MessageId,
-            string.IsNullOrWhiteSpace(delivered.CorrelationId) ? null : delivered.CorrelationId,
-            string.IsNullOrWhiteSpace(subject) ? null : subject.Trim(),
-            string.IsNullOrWhiteSpace(delivered.ContentType) ? null : delivered.ContentType,
-            string.IsNullOrWhiteSpace(delivered.PartitionKey) ? delivered.PartitionId : delivered.PartitionKey,
-            headers,
-            string.IsNullOrWhiteSpace(traceParent) ? null : traceParent.Trim(),
-            string.IsNullOrWhiteSpace(traceState) ? null : traceState.Trim(),
+        var metadata = new MessageLeaseMetadata
+        {
+            DeliveryId = deliveryId,
+            DeliveryCount = delivered.DeliveryCount,
+            Body = delivered.Body,
+            MessageId = string.IsNullOrWhiteSpace(delivered.MessageId) ? null : delivered.MessageId,
+            CorrelationId = string.IsNullOrWhiteSpace(delivered.CorrelationId) ? null : delivered.CorrelationId,
+            Subject = subject,
+            ContentType = string.IsNullOrWhiteSpace(delivered.ContentType) ? null : delivered.ContentType,
+            PartitionKey =
+                string.IsNullOrWhiteSpace(delivered.PartitionKey) ? delivered.PartitionId : delivered.PartitionKey,
+            Headers = headers,
+            TraceParent = traceParent,
+            TraceState = traceState,
+        };
+
+        return new DelegateMessageLease(
+            metadata,
             ct => CheckpointAsync(delivered, ct),
             () => RequeueLocally(delivered),
             (
@@ -556,73 +546,4 @@ public sealed class AzureEventHubsMessageSource
         string? PartitionKey,
         Func<CancellationToken, Task> CheckpointAsync,
         int DeliveryCount);
-
-#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
-    private sealed class AzureEventHubsMessageLease(
-        string deliveryId,
-        int deliveryCount,
-        ReadOnlyMemory<byte> body,
-        string? messageId,
-        string? correlationId,
-        string? subject,
-        string? contentType,
-        string? partitionKey,
-        IReadOnlyDictionary<string, string> headers,
-        string? traceParent,
-        string? traceState,
-        Func<CancellationToken, Task> completeAsync,
-        Action abandonAction,
-        Func<string, string?, CancellationToken, Task> deadLetterAsync)
-        : IMessageLease
-    {
-        private readonly Func<CancellationToken, Task> _completeAsync = completeAsync;
-        private readonly Action _abandonAction = abandonAction;
-        private readonly Func<string, string?, CancellationToken, Task> _deadLetterAsync = deadLetterAsync;
-
-        public string DeliveryId { get; } = deliveryId;
-
-        public int DeliveryCount { get; } = deliveryCount;
-
-        public ReadOnlyMemory<byte> Body { get; } = body;
-
-        public string? MessageId { get; } = messageId;
-
-        public string? CorrelationId { get; } = correlationId;
-
-        public string? Subject { get; } = subject;
-
-        public string? ContentType { get; } = contentType;
-
-        public string? PartitionKey { get; } = partitionKey;
-
-        public IReadOnlyDictionary<string, string> Headers { get; } = headers;
-
-        public string? TraceParent { get; } = traceParent;
-
-        public string? TraceState { get; } = traceState;
-
-        public TimeSpan? RecommendedRenewInterval => TimeSpan.Zero;
-
-        public Task RenewLockAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task CompleteAsync(CancellationToken cancellationToken = default) => _completeAsync(cancellationToken);
-
-        public Task AbandonAsync(
-            TimeSpan? visibilityDelay = null,
-            string? reason = null,
-            CancellationToken cancellationToken = default)
-        {
-            _abandonAction();
-            return Task.CompletedTask;
-        }
-
-        public Task DeadLetterAsync(
-            string reason,
-            string? description = null,
-            CancellationToken cancellationToken = default) =>
-            _deadLetterAsync(reason, description, cancellationToken);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-#pragma warning restore S107
 }

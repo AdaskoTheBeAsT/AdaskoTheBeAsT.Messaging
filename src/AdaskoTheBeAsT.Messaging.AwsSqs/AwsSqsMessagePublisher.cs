@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AdaskoTheBeAsT.Messaging.Abstractions;
@@ -113,51 +112,8 @@ public sealed class AwsSqsMessagePublisher
         }
     }
 
-    private static Dictionary<string, MessageAttributeValue> BuildAttributes(OutboundMessage message)
-    {
-        var attributes = new Dictionary<string, MessageAttributeValue>(StringComparer.Ordinal);
-
-        if (message.Headers is not null)
-        {
-            foreach (var pair in message.Headers.Where(static kv =>
-                         !string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrEmpty(kv.Value)))
-            {
-                attributes[pair.Key.Trim()] = CreateStringAttribute(pair.Value);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.MessageId))
-        {
-            attributes[MessagingHeaderNames.MessageId] = CreateStringAttribute(message.MessageId.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.CorrelationId))
-        {
-            attributes[MessagingHeaderNames.CorrelationId] = CreateStringAttribute(message.CorrelationId.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.Subject))
-        {
-            attributes[MessagingHeaderNames.Subject] = CreateStringAttribute(message.Subject.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.ContentType))
-        {
-            attributes[MessagingHeaderNames.ContentType] = CreateStringAttribute(message.ContentType.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.TraceParent))
-        {
-            attributes[MessagingHeaderNames.TraceParent] = CreateStringAttribute(message.TraceParent.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(message.TraceState))
-        {
-            attributes[MessagingHeaderNames.TraceState] = CreateStringAttribute(message.TraceState.Trim());
-        }
-
-        return attributes;
-    }
+    private static Dictionary<string, MessageAttributeValue> BuildAttributes(OutboundMessage message) =>
+        MessagingMetadataHelper.BuildStringAttributes(message, CreateStringAttribute);
 
     private static MessageAttributeValue CreateStringAttribute(string value) =>
         new()

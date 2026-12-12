@@ -139,35 +139,15 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
         string? endpoint,
         bool useEmulator)
     {
-        var hasEndpoint = !string.IsNullOrWhiteSpace(endpoint);
-        var builder = new SubscriberServiceApiClientBuilder();
-
-        if (useEmulator && hasEndpoint)
+        var settings = GoogleCloudPubSubClientHelper.ResolveClientSettings(endpoint, useEmulator);
+        var builder = new SubscriberServiceApiClientBuilder
         {
-            builder.Endpoint = endpoint!.Trim();
-            builder.ChannelCredentials = ChannelCredentials.Insecure;
-            builder.EmulatorDetection = EmulatorDetection.None;
-        }
-        else
-        {
-            builder.EmulatorDetection = useEmulator
-                ? EmulatorDetection.EmulatorOnly
-                : EmulatorDetection.EmulatorOrProduction;
-            if (hasEndpoint)
-            {
-                builder.Endpoint = endpoint!.Trim();
-            }
-        }
-
+            Endpoint = settings.Endpoint,
+            ChannelCredentials = settings.ChannelCredentials,
+            EmulatorDetection = settings.EmulatorDetection,
+        };
         return builder.Build();
     }
-
-    private static string? GetHeaderValue(
-        Dictionary<string, string> headers,
-        string key) =>
-        headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value.Trim()
-            : null;
 
     private GoogleCloudPubSubMessageLease CreateLease(ReceivedMessage received)
     {
@@ -182,19 +162,33 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
         }
 
         var body = received.Message?.Data?.ToByteArray() ?? [];
-        var messageId = GetHeaderValue(headers, MessagingHeaderNames.MessageId)
+        var messageId = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.MessageId)
                         ?? (!string.IsNullOrWhiteSpace(received.Message?.MessageId)
                             ? received.Message.MessageId
                             : null);
-        var correlationId = GetHeaderValue(headers, MessagingHeaderNames.CorrelationId);
-        var subject = GetHeaderValue(headers, MessagingHeaderNames.Subject);
-        var contentType = GetHeaderValue(headers, MessagingHeaderNames.ContentType);
+        var correlationId = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.CorrelationId);
+        var subject = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.Subject);
+        var contentType = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.ContentType);
         var partitionKey = !string.IsNullOrWhiteSpace(received.Message?.OrderingKey)
             ? received.Message.OrderingKey
             : null;
-        var traceParent = GetHeaderValue(headers, MessagingHeaderNames.TraceParent);
-        var traceState = GetHeaderValue(headers, MessagingHeaderNames.TraceState);
+        var traceParent = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceParent);
+        var traceState = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceState);
         var deliveryCount = received.DeliveryAttempt > 0 ? received.DeliveryAttempt : 1;
+        var metadata = new MessageLeaseMetadata
+        {
+            DeliveryId = received.Message?.MessageId ?? received.AckId ?? string.Empty,
+            DeliveryCount = deliveryCount,
+            Body = body,
+            MessageId = messageId,
+            CorrelationId = correlationId,
+            Subject = subject,
+            ContentType = contentType,
+            PartitionKey = partitionKey,
+            Headers = headers,
+            TraceParent = traceParent,
+            TraceState = traceState,
+        };
 
         return new GoogleCloudPubSubMessageLease(
             _subscriberClient,
@@ -204,19 +198,10 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
             _ackDeadlineSeconds,
             SourceName,
             received,
-            body,
-            messageId,
-            correlationId,
-            subject,
-            contentType,
-            partitionKey,
-            headers,
-            deliveryCount,
-            traceParent,
-            traceState);
+            metadata);
     }
 
-#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
+#pragma warning disable S107 // Internal message lease captures broker clients, destination names, and metadata.
     private sealed class GoogleCloudPubSubMessageLease(
         SubscriberServiceApiClient subscriberClient,
         PublisherServiceApiClient? deadLetterPublisher,
@@ -225,17 +210,8 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
         int ackDeadlineSeconds,
         string sourceName,
         ReceivedMessage received,
-        byte[] body,
-        string? messageId,
-        string? correlationId,
-        string? subject,
-        string? contentType,
-        string? partitionKey,
-        IReadOnlyDictionary<string, string> headers,
-        int deliveryCount,
-        string? traceParent,
-        string? traceState)
-        : IMessageLease
+        MessageLeaseMetadata metadata)
+        : MessageLeaseBase(metadata)
     {
         private readonly SubscriberServiceApiClient _subscriberClient = subscriberClient;
         private readonly PublisherServiceApiClient? _deadLetterPublisher = deadLetterPublisher;
@@ -244,33 +220,11 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
         private readonly int _ackDeadlineSeconds = ackDeadlineSeconds;
         private readonly string _sourceName = sourceName;
         private readonly ReceivedMessage _received = received;
-        private readonly byte[] _body = body;
 
-        public string DeliveryId => _received.Message?.MessageId ?? _received.AckId ?? string.Empty;
+        public override TimeSpan? RecommendedRenewInterval =>
+            TimeSpan.FromSeconds(Math.Max(5, _ackDeadlineSeconds / 2));
 
-        public int DeliveryCount { get; } = deliveryCount;
-
-        public ReadOnlyMemory<byte> Body => _body;
-
-        public string? MessageId { get; } = messageId;
-
-        public string? CorrelationId { get; } = correlationId;
-
-        public string? Subject { get; } = subject;
-
-        public string? ContentType { get; } = contentType;
-
-        public string? PartitionKey { get; } = partitionKey;
-
-        public IReadOnlyDictionary<string, string> Headers { get; } = headers;
-
-        public string? TraceParent { get; } = traceParent;
-
-        public string? TraceState { get; } = traceState;
-
-        public TimeSpan? RecommendedRenewInterval => TimeSpan.FromSeconds(Math.Max(5, _ackDeadlineSeconds / 2));
-
-        public async Task RenewLockAsync(CancellationToken cancellationToken = default)
+        public override async Task RenewLockAsync(CancellationToken cancellationToken = default)
         {
             try
             {
@@ -291,7 +245,7 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
             }
         }
 
-        public async Task CompleteAsync(CancellationToken cancellationToken = default)
+        public override async Task CompleteAsync(CancellationToken cancellationToken = default)
         {
             try
             {
@@ -311,7 +265,7 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
             }
         }
 
-        public async Task AbandonAsync(
+        public override async Task AbandonAsync(
             TimeSpan? visibilityDelay = null,
             string? reason = null,
             CancellationToken cancellationToken = default)
@@ -339,7 +293,7 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
             }
         }
 
-        public async Task DeadLetterAsync(
+        public override async Task DeadLetterAsync(
             string reason,
             string? description = null,
             CancellationToken cancellationToken = default)
@@ -390,8 +344,6 @@ public sealed class GoogleCloudPubSubMessageSource : IMessageSource
                     ex);
             }
         }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 #pragma warning restore S107
 }

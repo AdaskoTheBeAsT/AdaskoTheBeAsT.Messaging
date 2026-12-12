@@ -143,13 +143,6 @@ public sealed class KafkaMessageSource
         _consumerGate.Dispose();
     }
 
-    private static string? GetHeaderValue(
-        Dictionary<string, string> headers,
-        string key) =>
-        headers.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value.Trim()
-            : null;
-
     private static TimeSpan ComputeConsumeSlice(
         int leaseCount,
         TimeSpan remaining,
@@ -205,7 +198,7 @@ public sealed class KafkaMessageSource
         return leases;
     }
 
-    private KafkaMessageLease CreateLease(ConsumeResult<string, byte[]> consumeResult)
+    private DelegateMessageLease CreateLease(ConsumeResult<string, byte[]> consumeResult)
     {
         var key = new TopicPartitionOffsetKey(
             consumeResult.Topic,
@@ -220,31 +213,28 @@ public sealed class KafkaMessageSource
 
         var body = consumeResult.Message.Value ?? [];
         var headers = KafkaConfigHelper.ExtractHeaders(consumeResult.Message.Headers);
-        var messageId = GetHeaderValue(headers, MessagingHeaderNames.MessageId);
-        var correlationId = GetHeaderValue(headers, MessagingHeaderNames.CorrelationId);
-        var subject = GetHeaderValue(headers, MessagingHeaderNames.Subject);
-        var contentType = GetHeaderValue(headers, MessagingHeaderNames.ContentType);
-        var partitionKey = !string.IsNullOrWhiteSpace(consumeResult.Message.Key)
-            ? consumeResult.Message.Key
-            : null;
-        var traceParent = GetHeaderValue(headers, MessagingHeaderNames.TraceParent);
-        var traceState = GetHeaderValue(headers, MessagingHeaderNames.TraceState);
         var deliveryId = string.Create(
             CultureInfo.InvariantCulture,
             $"{consumeResult.Topic}[{consumeResult.Partition.Value}]@{consumeResult.Offset.Value}");
+        var metadata = new MessageLeaseMetadata
+        {
+            DeliveryId = deliveryId,
+            DeliveryCount = deliveryCount,
+            Body = body,
+            MessageId = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.MessageId),
+            CorrelationId = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.CorrelationId),
+            Subject = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.Subject),
+            ContentType = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.ContentType),
+            PartitionKey = !string.IsNullOrWhiteSpace(consumeResult.Message.Key)
+                ? consumeResult.Message.Key
+                : null,
+            Headers = headers,
+            TraceParent = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceParent),
+            TraceState = MessagingMetadataHelper.GetHeaderValue(headers, MessagingHeaderNames.TraceState),
+        };
 
-        return new KafkaMessageLease(
-            deliveryId,
-            deliveryCount,
-            body,
-            messageId,
-            correlationId,
-            subject,
-            contentType,
-            partitionKey,
-            headers,
-            traceParent,
-            traceState,
+        return new DelegateMessageLease(
+            metadata,
             ct => CommitOffsetAsync(consumeResult, key, ct),
             ct => SeekOffsetAsync(consumeResult, ct),
             (
@@ -374,71 +364,4 @@ public sealed class KafkaMessageSource
         string Topic,
         int Partition,
         long Offset);
-
-#pragma warning disable S107 // Internal message lease captures broker envelope metadata and callbacks.
-    private sealed class KafkaMessageLease(
-        string deliveryId,
-        int deliveryCount,
-        byte[] body,
-        string? messageId,
-        string? correlationId,
-        string? subject,
-        string? contentType,
-        string? partitionKey,
-        IReadOnlyDictionary<string, string> headers,
-        string? traceParent,
-        string? traceState,
-        Func<CancellationToken, Task> completeAsync,
-        Func<CancellationToken, Task> abandonAsync,
-        Func<string, string?, CancellationToken, Task> deadLetterAsync)
-        : IMessageLease
-    {
-        private readonly byte[] _body = body;
-        private readonly Func<CancellationToken, Task> _completeAsync = completeAsync;
-        private readonly Func<CancellationToken, Task> _abandonAsync = abandonAsync;
-        private readonly Func<string, string?, CancellationToken, Task> _deadLetterAsync = deadLetterAsync;
-
-        public string DeliveryId { get; } = deliveryId;
-
-        public int DeliveryCount { get; } = deliveryCount;
-
-        public ReadOnlyMemory<byte> Body => _body;
-
-        public string? MessageId { get; } = messageId;
-
-        public string? CorrelationId { get; } = correlationId;
-
-        public string? Subject { get; } = subject;
-
-        public string? ContentType { get; } = contentType;
-
-        public string? PartitionKey { get; } = partitionKey;
-
-        public IReadOnlyDictionary<string, string> Headers { get; } = headers;
-
-        public string? TraceParent { get; } = traceParent;
-
-        public string? TraceState { get; } = traceState;
-
-        public TimeSpan? RecommendedRenewInterval => TimeSpan.Zero;
-
-        public Task RenewLockAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task CompleteAsync(CancellationToken cancellationToken = default) => _completeAsync(cancellationToken);
-
-        public Task AbandonAsync(
-            TimeSpan? visibilityDelay = null,
-            string? reason = null,
-            CancellationToken cancellationToken = default) =>
-            _abandonAsync(cancellationToken);
-
-        public Task DeadLetterAsync(
-            string reason,
-            string? description = null,
-            CancellationToken cancellationToken = default) =>
-            _deadLetterAsync(reason, description, cancellationToken);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-#pragma warning restore S107
 }

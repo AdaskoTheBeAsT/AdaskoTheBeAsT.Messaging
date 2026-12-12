@@ -91,26 +91,13 @@ public sealed class GoogleCloudPubSubMessagePublisher : IMessagePublisher
         string? endpoint,
         bool useEmulator)
     {
-        var hasEndpoint = !string.IsNullOrWhiteSpace(endpoint);
-        var builder = new PublisherServiceApiClientBuilder();
-
-        if (useEmulator && hasEndpoint)
+        var settings = GoogleCloudPubSubClientHelper.ResolveClientSettings(endpoint, useEmulator);
+        var builder = new PublisherServiceApiClientBuilder
         {
-            builder.Endpoint = endpoint!.Trim();
-            builder.ChannelCredentials = ChannelCredentials.Insecure;
-            builder.EmulatorDetection = EmulatorDetection.None;
-        }
-        else
-        {
-            builder.EmulatorDetection = useEmulator
-                ? EmulatorDetection.EmulatorOnly
-                : EmulatorDetection.EmulatorOrProduction;
-            if (hasEndpoint)
-            {
-                builder.Endpoint = endpoint!.Trim();
-            }
-        }
-
+            Endpoint = settings.Endpoint,
+            ChannelCredentials = settings.ChannelCredentials,
+            EmulatorDetection = settings.EmulatorDetection,
+        };
         return builder.Build();
     }
 

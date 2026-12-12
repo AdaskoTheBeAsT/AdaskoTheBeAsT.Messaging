@@ -237,24 +237,11 @@ public sealed class RabbitMqStreamsMessagePublisher
             }
 
             var opts = _options!;
-            var systemConfig = RabbitMqStreamsHelper.BuildSystemConfig(
-                opts.HostName,
-                opts.Port,
-                opts.VirtualHost,
-                opts.UserName,
-                opts.Password,
-                opts.UseTls,
-                opts.ResolveToConfiguredEndpoint,
-                opts.ClientProvidedName);
-
-            var system = await StreamSystem.Create(systemConfig).ConfigureAwait(false);
+            var systemConfig = RabbitMqStreamsHelper.BuildSystemConfig(opts);
+            var system = await RabbitMqStreamsHelper
+                .CreateSystemAndEnsureStreamAsync(systemConfig, _stream, opts.CreateStreamIfMissing)
+                .ConfigureAwait(false);
             _streamSystem = system;
-
-            if (opts.CreateStreamIfMissing
-                && !await system.StreamExists(_stream).ConfigureAwait(false))
-            {
-                await system.CreateStream(new StreamSpec(_stream)).ConfigureAwait(false);
-            }
 
             var producerName = !string.IsNullOrWhiteSpace(opts.ProducerReference)
                 ? opts.ProducerReference.Trim()
