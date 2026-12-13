@@ -122,15 +122,17 @@ public sealed class AzureServiceBusAdditionalTests
             body: BinaryData.FromString("payload"),
             messageId: string.Empty,
             sessionId: "sess-1",
-            sequenceNumber: 55,
-            deliveryCount: 0,
-            lockedUntil: DateTimeOffset.UtcNow.AddSeconds(2),
             properties: new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 ["int-prop"] = 7,
-            });
+            },
+            deliveryCount: 0,
+            lockedUntil: DateTimeOffset.UtcNow.AddSeconds(2),
+            sequenceNumber: 55);
 
+#pragma warning disable MA0176 // Readable constant Guid literal in unit test.
         var explicitLockToken = Guid.Parse("11111111-1111-1111-1111-111111111111");
+#pragma warning restore MA0176
         var msgWithMessageId = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString("payload2"),
             messageId: "mid-2",

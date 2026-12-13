@@ -197,7 +197,7 @@ public sealed class WebhookAdditionalTests
             "wh");
         entraPub.PublisherName.Should().Be("wh-entra");
 
-        // HttpRequestException -> TransientBrokerException
+        // HttpRequestException is wrapped in TransientBrokerException
         responder = _ => throw new HttpRequestException("conn reset");
         var reqExAct = async () => await nonePub.PublishAsync(msg, ct);
         await reqExAct.Should().ThrowAsync<TransientBrokerException>();
